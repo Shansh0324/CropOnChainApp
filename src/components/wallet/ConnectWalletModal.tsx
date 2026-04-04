@@ -110,11 +110,11 @@ const styles = StyleSheet.create({
 
   title: {
     fontSize: 35,
-    fontWeight: "700",
+    // fontWeight: "700",
     color: "#000",
     textAlign: "center",
     marginBottom: 4,
-    fontFamily: "MonaSans-Bold",
+    fontFamily: "MonaSans-Medium",
   },
 
   description: {
@@ -136,7 +136,7 @@ const styles = StyleSheet.create({
   connectButton: {
     width: "90%",
     height: 55,
-    backgroundColor: "#131312",
+    backgroundColor: "#000000",
     borderRadius: 12,
     justifyContent: "center",
     alignItems: "center",
@@ -145,9 +145,9 @@ const styles = StyleSheet.create({
 
   buttonText: {
     fontSize: 18,
-    fontWeight: "600",
+    // fontWeight: "600",
     color: "#fff",
     letterSpacing: 0.5,
-    fontFamily: "MonaSans-SemiBold",
+    fontFamily: "MonaSans-Medium",
   },
 });

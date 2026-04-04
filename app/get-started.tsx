@@ -1,7 +1,7 @@
 import { useFonts } from "expo-font";
 import { useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
-import { ImageBackground, StyleSheet, Text, View } from "react-native";
+import { Image, ImageBackground, StyleSheet, Text, View } from "react-native";
 import { BlackButton } from "../src/components/ui/BlackButton";
 import { ConnectWalletModal } from "../src/components/wallet/ConnectWalletModal";
 import { useWallet } from "../src/hooks/useWallet";
@@ -60,6 +60,13 @@ export default function GetStarted() {
         </Text>
       </View>
 
+      {/* Logo */}
+      <Image
+        source={require("../assets/images/logo.png")}
+        style={styles.logo}
+        resizeMode="contain"
+      />
+
       {/* Get Started Button */}
       <BlackButton label="Get Started" onPress={handleGetStarted} />
 
@@ -77,6 +84,8 @@ export default function GetStarted() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
   },
   textContainer: {
     position: "absolute",
@@ -86,9 +95,13 @@ const styles = StyleSheet.create({
     paddingHorizontal: 30,
     zIndex: 2,
   },
+  logo: {
+    width: 280,
+    height: 280,
+  },
   title: {
     fontSize: 48,
-    fontWeight: "700",
+    // fontWeight: "700",
     color: "#000000",
     letterSpacing: 0.5,
     fontFamily: "MonaSans-Medium",
