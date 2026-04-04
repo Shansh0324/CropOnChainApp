@@ -1,0 +1,99 @@
+import User from "../../models/user.model";
+import { uploadToCloudinary, deleteFromCloudinary } from "../../utils/cloudinaryUpload";
+import { logger } from "../../utils/logger";
+
+/**
+ * Get user profile by ID
+ */
+export const getProfileService = async (userId: string) => {
+  const user = await User.findById(userId).select("-password");
+
+  if (!user) {
+    throw Object.assign(new Error("User not found."), { statusCode: 404 });
+  }
+
+  return {
+    id: user._id,
+    name: user.name,
+    username: user.username,
+    email: user.email,
+    phone: user.phone,
+    profileImage: user.profileImage,
+    isEmailVerified: user.isEmailVerified,
+    isPhoneVerified: user.isPhoneVerified,
+    metamaskAddress: user.metamaskAddress,
+    farmerId: user.farmerId,
+    createdAt: user.createdAt,
+  };
+};
+
+/**
+ * Update user profile
+ * - Name, username changes are direct
+ * - Email and phone changes would require re-verification (handled separately)
+ * - Profile image uploads go through Cloudinary
+ */
+export const updateProfileService = async (
+  userId: string,
+  data: {
+    name?: string;
+    username?: string;
+  },
+  imageBuffer?: Buffer
+) => {
+  const user = await User.findById(userId);
+
+  if (!user) {
+    throw Object.assign(new Error("User not found."), { statusCode: 404 });
+  }
+
+  // Check username uniqueness if changed
+  if (data.username && data.username !== user.username) {
+    const existingUser = await User.findOne({ username: data.username });
+    if (existingUser) {
+      throw Object.assign(new Error("Username is already taken."), {
+        statusCode: 409,
+      });
+    }
+    user.username = data.username;
+  }
+
+  if (data.name) {
+    user.name = data.name;
+  }
+
+  // Handle profile image upload
+  if (imageBuffer) {
+    // Delete old image from Cloudinary if it exists
+    if (user.profileImage) {
+      try {
+        // Extract public ID from the URL
+        const urlParts = user.profileImage.split("/");
+        const fileWithExt = urlParts[urlParts.length - 1];
+        const folderPath = urlParts.slice(urlParts.indexOf("croponchain")).join("/");
+        const publicId = folderPath.replace(/\.[^.]+$/, "");
+        await deleteFromCloudinary(publicId);
+      } catch (error) {
+        logger.warn("Failed to delete old profile image:", error);
+      }
+    }
+
+    const uploadResult = await uploadToCloudinary(imageBuffer);
+    user.profileImage = uploadResult.url;
+  }
+
+  await user.save();
+
+  return {
+    id: user._id,
+    name: user.name,
+    username: user.username,
+    email: user.email,
+    phone: user.phone,
+    profileImage: user.profileImage,
+    isEmailVerified: user.isEmailVerified,
+    isPhoneVerified: user.isPhoneVerified,
+    metamaskAddress: user.metamaskAddress,
+    farmerId: user.farmerId,
+  };
+};

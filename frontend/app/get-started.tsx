@@ -5,10 +5,11 @@ import { Image, ImageBackground, StyleSheet, Text, View } from "react-native";
 import { BlackButton } from "../src/components/ui/BlackButton";
 import { ConnectWalletModal } from "../src/components/wallet/ConnectWalletModal";
 import { useWallet } from "../src/hooks/useWallet";
+import { API_URL } from "../src/config/api";
 
 export default function GetStarted() {
   const router = useRouter();
-  const { isConnected, connect, isConnecting } = useWallet();
+  const { isConnected, connect, isConnecting, address } = useWallet();
   const [showModal, setShowModal] = useState(false);
 
   // Load custom fonts
@@ -19,10 +20,52 @@ export default function GetStarted() {
   });
 
   useEffect(() => {
-    if (isConnected) {
-      router.replace("/home");
-    }
-  }, [isConnected, router]);
+    let active = true;
+
+    const checkVerification = async () => {
+      if (!isConnected || !address) return;
+
+      try {
+        console.log(`GetStarted: Checking verification for ${address}`);
+
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 8000);
+
+        const response = await fetch(`${API_URL}/auth/web3-login`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ metamaskAddress: address }),
+          signal: controller.signal,
+        });
+
+        clearTimeout(timeout);
+
+        const data = await response.json();
+        console.log("GetStarted: Web3 Login -", response.status, data);
+
+        if (active) {
+          if (response.ok && data.verified) {
+            console.log("GetStarted: User verified → /home");
+            router.replace("/home");
+          } else {
+            console.log("GetStarted: User needs onboarding → /onboarding");
+            router.replace("/onboarding");
+          }
+        }
+      } catch (err) {
+        console.error("GetStarted: API call failed:", err);
+        // Network error — user just connected their wallet, send them to onboarding
+        // so they can fill out their profile (don't leave them stuck here)
+        if (active) router.replace("/onboarding");
+      }
+    };
+
+    checkVerification();
+
+    return () => {
+      active = false;
+    };
+  }, [isConnected, address, router]);
 
   const handleGetStarted = () => {
     setShowModal(true);

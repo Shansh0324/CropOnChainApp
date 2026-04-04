@@ -79,39 +79,43 @@ export const WalletProvider: React.FC<WalletProviderProps> = ({
 
   /**
    * Restore wallet session on app launch
-   * Checks AsyncStorage for saved session and restores connection state
+   * Validates WalletConnect session BEFORE setting address to avoid
+   * race conditions where isConnected becomes true with a stale address.
    */
   useEffect(() => {
     const bootstrap = async () => {
       try {
         const session = await getWalletSession();
-        if (session?.address) {
-          setAddress(session.address);
-          
-          // Try to restore WalletConnect session if we have a topic
-          if (session.topic) {
-            try {
-              const client = await initClient();
-              const activeSessions = client.session.getAll();
-              const existingSession = activeSessions.find(
-                (s) => s.topic === session.topic
-              );
-              
-              if (existingSession) {
-                // Session is still active, we're good
-                console.log("WalletConnect session restored");
-              } else {
-                // Session expired, clear stored data
-                await clearWalletSession();
-                setAddress(null);
-              }
-            } catch (error) {
-              console.warn("Failed to restore WalletConnect session:", error);
-              // Clear invalid session
+        if (!session?.address) {
+          // No stored session — user is not connected
+          return;
+        }
+
+        // If we have a WalletConnect topic, validate it's still active
+        if (session.topic) {
+          try {
+            const client = await initClient();
+            const activeSessions = client.session.getAll();
+            const existingSession = activeSessions.find(
+              (s) => s.topic === session.topic
+            );
+
+            if (existingSession) {
+              // Session is still active — restore address
+              console.log("WalletConnect session restored");
+              setAddress(session.address);
+            } else {
+              // Session expired — clear everything
+              console.log("WalletConnect session expired, clearing stored data");
               await clearWalletSession();
-              setAddress(null);
             }
+          } catch (error) {
+            console.warn("Failed to restore WalletConnect session:", error);
+            await clearWalletSession();
           }
+        } else {
+          // No topic stored but address exists — trust the stored address
+          setAddress(session.address);
         }
       } catch (error) {
         console.error("Failed to bootstrap wallet:", error);
