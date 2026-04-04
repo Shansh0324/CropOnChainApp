@@ -1,11 +1,20 @@
-import React from "react";
-import { StyleSheet, Text, TouchableOpacity, TouchableOpacityProps, View } from "react-native";
+import React, { useEffect } from "react";
+import { StyleSheet, Text, TouchableWithoutFeedback, View } from "react-native";
+import Animated, {
+  useAnimatedStyle,
+  useSharedValue,
+  withSpring,
+  withTiming,
+  interpolateColor,
+} from "react-native-reanimated";
 
-interface RoleSelectionCardProps extends TouchableOpacityProps {
+interface RoleSelectionCardProps {
   icon: string;
   title: string;
   description: string;
   isActive: boolean;
+  onPress: () => void;
+  colorHex?: string; // E.g. "#4ADE80" for Farmer (Green), "#60A5FA" for Buyer (Blue)
 }
 
 export const RoleSelectionCard: React.FC<RoleSelectionCardProps> = ({
@@ -13,22 +22,48 @@ export const RoleSelectionCard: React.FC<RoleSelectionCardProps> = ({
   title,
   description,
   isActive,
-  ...rest
+  onPress,
+  colorHex = "#000",
 }) => {
+  const scale = useSharedValue(1);
+  const activeAnim = useSharedValue(isActive ? 1 : 0);
+
+  useEffect(() => {
+    activeAnim.value = withTiming(isActive ? 1 : 0, { duration: 250 });
+  }, [isActive]);
+
+  const animatedStyle = useAnimatedStyle(() => {
+    return {
+      transform: [{ scale: scale.value }],
+      borderColor: interpolateColor(
+        activeAnim.value,
+        [0, 1],
+        ["#EAEAEA", colorHex]
+      ),
+      backgroundColor: interpolateColor(
+        activeAnim.value,
+        [0, 1],
+        ["#FFFFFF", `${colorHex}10`] // 10% opacity tint
+      ),
+    };
+  });
+
   return (
-    <TouchableOpacity
-      style={[styles.card, isActive && styles.cardActive]}
-      activeOpacity={0.8}
-      {...rest}
+    <TouchableWithoutFeedback
+      onPressIn={() => (scale.value = withSpring(0.97))}
+      onPressOut={() => (scale.value = withSpring(1))}
+      onPress={onPress}
     >
-      <View style={styles.iconContainer}>
-        <Text style={styles.icon}>{icon}</Text>
-      </View>
-      <View style={styles.textContainer}>
-        <Text style={styles.title}>{title}</Text>
-        <Text style={styles.description}>{description}</Text>
-      </View>
-    </TouchableOpacity>
+      <Animated.View style={[styles.card, animatedStyle]}>
+        <View style={[styles.iconContainer, isActive && { backgroundColor: colorHex }]}>
+          <Text style={styles.icon}>{icon}</Text>
+        </View>
+        <View style={styles.textContainer}>
+          <Text style={styles.title}>{title}</Text>
+          <Text style={styles.description}>{description}</Text>
+        </View>
+      </Animated.View>
+    </TouchableWithoutFeedback>
   );
 };
 
@@ -36,35 +71,30 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: "row",
     alignItems: "center",
-    backgroundColor: "#fff",
     borderWidth: 2,
-    borderColor: "#EAEAEA",
-    borderRadius: 16,
+    borderRadius: 20,
     padding: 18,
     marginBottom: 16,
   },
-  cardActive: {
-    borderColor: "#000",
-    backgroundColor: "#F9F9F9",
-    shadowColor: "#000",
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.1,
-    shadowRadius: 8,
-    elevation: 3,
-  },
   iconContainer: {
     marginRight: 16,
+    width: 48,
+    height: 48,
+    borderRadius: 14,
+    backgroundColor: "#F0F0F0",
+    justifyContent: "center",
+    alignItems: "center",
   },
   icon: {
-    fontSize: 32,
+    fontSize: 24,
   },
   textContainer: {
     flex: 1,
   },
   title: {
-    fontFamily: "MonaSans-SemiBold",
+    fontFamily: "MonaSans-Bold",
     fontSize: 18,
-    color: "#000",
+    color: "#111",
     marginBottom: 4,
   },
   description: {

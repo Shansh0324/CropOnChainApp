@@ -48,15 +48,15 @@ export default function GetStarted() {
             console.log("GetStarted: User verified → /home");
             router.replace("/home");
           } else {
-            console.log("GetStarted: User needs onboarding → /onboarding");
-            router.replace("/onboarding");
+            console.log("GetStarted: User needs onboarding → /language");
+            router.replace("/language");
           }
         }
       } catch (err) {
         console.error("GetStarted: API call failed:", err);
         // Network error — user just connected their wallet, send them to onboarding
         // so they can fill out their profile (don't leave them stuck here)
-        if (active) router.replace("/onboarding");
+        if (active) router.replace("/language");
       }
     };
 

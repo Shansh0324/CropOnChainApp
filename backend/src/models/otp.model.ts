@@ -2,10 +2,10 @@ import mongoose, { Document, Schema } from "mongoose";
 
 export interface IOTP extends Document {
   userId: mongoose.Types.ObjectId;
-  emailOtp?: string;
-  emailOtpExpires?: Date;
+  otp: string;
+  expiresAt: Date;
   attempts: number;
-  lastSentAt?: Date;
+  lastSentAt: Date;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -16,15 +16,18 @@ const otpSchema = new Schema<IOTP>(
       type: Schema.Types.ObjectId,
       ref: "User",
       required: true,
+      unique: true,
       index: true,
     },
 
-    emailOtp: {
+    otp: {
       type: String,
+      required: true,
     },
 
-    emailOtpExpires: {
+    expiresAt: {
       type: Date,
+      required: true,
     },
 
     attempts: {
@@ -34,6 +37,7 @@ const otpSchema = new Schema<IOTP>(
 
     lastSentAt: {
       type: Date,
+      required: true,
     },
   },
   {

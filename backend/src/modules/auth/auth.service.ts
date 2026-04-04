@@ -2,47 +2,101 @@ import bcrypt from "bcrypt";
 import crypto from "crypto";
 import { env } from "../../config/env";
 import OTP from "../../models/otp.model";
-import User, { IUser } from "../../models/user.model";
-import { sendOtpEmail } from "../../utils/email";
+import User, { IUser, ILocation } from "../../models/user.model";
 import { generateTokenPair, TokenPayload, verifyRefreshToken } from "../../utils/jwt";
 import { logger } from "../../utils/logger";
 import { sendOtpSms, verifyOtpSms } from "../../utils/sms";
 
 const SALT_ROUNDS = 12;
 
+// ─── Helpers ─────────────────────────────────────────────
+
 /**
- * Generate a 6-digit OTP
+ * Create an OTP record and send a phone OTP via Twilio
  */
-const generateOtp = (): string => {
-  return crypto.randomInt(100000, 999999).toString();
+const createAndSendPhoneOtp = async (userId: string, phone: string): Promise<void> => {
+  // Twilio Verify manages the actual OTP code internally.
+  // We store a placeholder so we can track attempts and cooldown.
+  const expiresAt = new Date(Date.now() + env.OTP_EXPIRY_MINUTES * 60 * 1000);
+
+  await OTP.findOneAndUpdate(
+    { userId },
+    {
+      userId,
+      otp: "TWILIO_MANAGED",
+      expiresAt,
+      attempts: 0,
+      lastSentAt: new Date(),
+    },
+    { upsert: true, new: true }
+  );
+
+  try {
+    await sendOtpSms(phone);
+  } catch (error) {
+    logger.error("Failed to send phone OTP", error);
+  }
 };
 
 /**
- * Signup Service
+ * Activate user and return JWT tokens.
+ */
+const activateUser = async (user: IUser) => {
+  user.status = "ACTIVE";
+  user.isPhoneVerified = true;
+  await user.save();
+
+  const payload: TokenPayload = {
+    userId: user._id.toString(),
+    email: user.email || "",
+  };
+  const tokens = generateTokenPair(payload);
+
+  return {
+    ...tokens,
+    user: {
+      id: user._id,
+      name: user.name,
+      username: user.username,
+      email: user.email,
+      phone: user.phone,
+      profileImage: user.profileImage,
+      location: user.location,
+      metamaskAddress: user.metamaskAddress,
+      farmerId: user.farmerId,
+      role: user.role,
+    },
+  };
+};
+
+// ─── Registration ────────────────────────────────────────
+
+/**
+ * Start Registration Service
  * - Validates uniqueness
  * - Hashes password
- * - Creates user (unverified)
- * - Generates OTPs
- * - Sends via email + SMS
+ * - Creates user with status PENDING
+ * - Sends phone OTP
  */
-export const signupService = async (data: {
+export const startRegistrationService = async (data: {
   name: string;
   username: string;
-  email: string;
+  email?: string;
   phone: string;
   password: string;
 }) => {
   const { name, username, email, phone, password } = data;
 
-  // Check for existing users
-  const existingUser = await User.findOne({
-    $or: [{ email }, { username }, { phone }],
-  });
+  // Build uniqueness check
+  const orConditions: Record<string, string>[] = [{ username }, { phone }];
+  if (email) orConditions.push({ email });
+
+  const existingUser = await User.findOne({ $or: orConditions });
 
   if (existingUser) {
-    let field = "email";
-    if (existingUser.username === username) field = "username";
+    let field = "username";
     if (existingUser.phone === phone) field = "phone";
+    if (email && existingUser.email === email) field = "email";
     throw Object.assign(new Error(`An account with this ${field} already exists.`), {
       statusCode: 409,
     });
@@ -51,69 +105,48 @@ export const signupService = async (data: {
   // Hash password
   const hashedPassword = await bcrypt.hash(password, SALT_ROUNDS);
 
-  // Create user
+  // Create PENDING user
   const user = await User.create({
     name,
     username,
-    email,
+    email: email || undefined,
     phone,
     password: hashedPassword,
+    status: "PENDING",
   });
 
-  // Generate email OTP (phone OTP is handled by Twilio Verify)
-  const emailOtp = generateOtp();
-  const expiresAt = new Date(Date.now() + env.OTP_EXPIRY_MINUTES * 60 * 1000);
-
-  // Delete any existing OTPs for this user
-  await OTP.deleteMany({ userId: user._id });
-
-  // Store email OTP (phone OTP is managed by Twilio Verify)
-  await OTP.create({
-    userId: user._id,
-    emailOtp,
-    emailOtpExpires: expiresAt,
-    lastSentAt: new Date(),
-  });
-
-  // Send OTPs (fire and don't block)
-  try {
-    await Promise.allSettled([
-      sendOtpEmail(email, emailOtp),
-      sendOtpSms(phone),
-    ]);
-  } catch (error) {
-    logger.error("Failed to send OTPs during signup", error);
-  }
+  // Send phone OTP
+  await createAndSendPhoneOtp(user._id.toString(), phone);
 
   return {
     userId: user._id,
-    message: "Account created. Please verify your email and phone number.",
+    message: "Account created. Please verify your phone number.",
   };
 };
 
 /**
  * Web3 Signup / Onboarding Service
- * - Creates user without password
+ * - Creates user without password, with status PENDING
  * - Assigns MetaMask address, FarmerId (if farmer)
- * - Sends OTPs
+ * - Sends phone OTP
  */
 export const web3SignupService = async (data: {
   metamaskAddress: string;
   role: "farmer" | "buyer";
   name: string;
-  email: string;
   phone: string;
+  pinCode?: string;
+  location?: ILocation;
 }) => {
-  const { metamaskAddress, role, name, email, phone } = data;
+  const { metamaskAddress, role, name, phone, pinCode, location } = data;
 
-  // Check if wallet or email/phone is already in use
-  const existingUser = await User.findOne({
-    $or: [{ metamaskAddress }, { email }, { phone }],
-  });
+  // Build uniqueness check
+  const orConditions: Record<string, string>[] = [{ metamaskAddress }, { phone }];
+
+  const existingUser = await User.findOne({ $or: orConditions });
 
   if (existingUser) {
-    let field = "email";
-    if (existingUser.phone === phone) field = "phone";
+    let field = "phone";
     if (existingUser.metamaskAddress === metamaskAddress) field = "wallet address";
     throw Object.assign(new Error(`An account with this ${field} already exists.`), {
       statusCode: 409,
@@ -130,53 +163,36 @@ export const web3SignupService = async (data: {
     metamaskAddress: metamaskAddress.toLowerCase(),
     role,
     name,
-    email: email.toLowerCase(),
     phone,
+    pinCode,
+    location,
     farmerId,
+    status: "PENDING",
   });
 
-  // Generate email OTP (phone OTP is handled by Twilio Verify)
-  const emailOtp = generateOtp();
-  const expiresAt = new Date(Date.now() + env.OTP_EXPIRY_MINUTES * 60 * 1000);
-
-  // Store email OTP
-  await OTP.deleteMany({ userId: user._id });
-  await OTP.create({
-    userId: user._id,
-    emailOtp,
-    emailOtpExpires: expiresAt,
-    lastSentAt: new Date(),
-  });
-
-  // Send OTPs
-  try {
-    await Promise.allSettled([
-      sendOtpEmail(user.email, emailOtp),
-      sendOtpSms(user.phone),
-    ]);
-  } catch (error) {
-    logger.error("Failed to send OTPs during Web3 signup", error);
-  }
+  // Send phone OTP
+  await createAndSendPhoneOtp(user._id.toString(), phone);
 
   return {
     userId: user._id,
-    message: "Web3 account created. Please verify your email and phone number.",
+    message: "Web3 account created. Please verify your phone number.",
   };
 };
 
+// ─── OTP Verification ────────────────────────────────────
+
 /**
- * Verify OTP Service
- * - Validates OTPs
- * - Checks expiry & attempts
- * - Marks user as verified
- * - Issues JWT tokens
+ * Verify Phone OTP Service
+ * - Finds OTP record for the user
+ * - Checks attempts
+ * - Verifies via Twilio
+ * - Activates user and issues JWT tokens
  */
-export const verifyOtpService = async (data: {
+export const verifyPhoneOtpService = async (data: {
   userId: string;
-  emailOtp?: string;
-  phoneOtp?: string;
+  otp: string;
 }) => {
-  const { userId, emailOtp, phoneOtp } = data;
+  const { userId, otp } = data;
 
   const otpDoc = await OTP.findOne({ userId });
 
@@ -199,93 +215,46 @@ export const verifyOtpService = async (data: {
   otpDoc.attempts += 1;
   await otpDoc.save();
 
-  const now = new Date();
-  let emailVerified = false;
-  let phoneVerified = false;
-
-  // Verify email OTP
-  if (emailOtp) {
-    if (!otpDoc.emailOtp || !otpDoc.emailOtpExpires) {
-      throw Object.assign(new Error("Email OTP not found."), { statusCode: 400 });
-    }
-    if (now > otpDoc.emailOtpExpires) {
-      throw Object.assign(new Error("Email OTP has expired."), { statusCode: 400 });
-    }
-    if (otpDoc.emailOtp !== emailOtp) {
-      throw Object.assign(new Error("Invalid email OTP."), { statusCode: 400 });
-    }
-    emailVerified = true;
-  }
-
-  // Verify phone OTP via Twilio Verify
-  if (phoneOtp) {
-    const user = await User.findById(userId);
-    if (!user) {
-      throw Object.assign(new Error("User not found."), { statusCode: 404 });
-    }
-    const isValid = await verifyOtpSms(user.phone, phoneOtp);
-    if (!isValid) {
-      throw Object.assign(new Error("Invalid phone OTP."), { statusCode: 400 });
-    }
-    phoneVerified = true;
-  }
-
-  // Update user verification status
-  const updateFields: Partial<IUser> = {};
-  if (emailVerified) updateFields.isEmailVerified = true;
-  if (phoneVerified) updateFields.isPhoneVerified = true;
-
-  const user = await User.findByIdAndUpdate(userId, updateFields, { new: true });
-
-  if (!user) {
-    throw Object.assign(new Error("User not found."), { statusCode: 404 });
-  }
-
-  // Delete OTP after successful verification
-  await OTP.deleteOne({ _id: otpDoc._id });
-
-  // Issue tokens if both are verified
-  const isFullyVerified = user.isEmailVerified && user.isPhoneVerified;
-
-  if (isFullyVerified) {
-    const payload: TokenPayload = {
-      userId: user._id.toString(),
-      email: user.email,
-    };
-    const tokens = generateTokenPair(payload);
-
-    return {
-      message: "Verification complete.",
-      verified: true,
-      ...tokens,
-      user: {
-        id: user._id,
-        name: user.name,
-        username: user.username,
-        email: user.email,
-        phone: user.phone,
-        profileImage: user.profileImage,
-      },
-    };
-  }
-
-  return {
-    message: "OTP verified successfully.",
-    verified: false,
-    isEmailVerified: user.isEmailVerified,
-    isPhoneVerified: user.isPhoneVerified,
-  };
-};
-
-/**
- * Resend OTP Service
- * - Enforces cooldown
- * - Generates new OTPs
- */
-export const resendOtpService = async (userId: string, type: "email" | "phone" | "both") => {
+  // Verify via Twilio
   const user = await User.findById(userId);
   if (!user) {
     throw Object.assign(new Error("User not found."), { statusCode: 404 });
+  }
+
+  const isValid = await verifyOtpSms(user.phone, otp);
+  if (!isValid) {
+    throw Object.assign(new Error("Invalid OTP."), { statusCode: 400 });
+  }
+
+  // Delete the OTP record
+  await OTP.deleteOne({ _id: otpDoc._id });
+
+  // Activate user and return tokens
+  const result = await activateUser(user);
+
+  return {
+    message: "Phone verified. Account is now active.",
+    verified: true,
+    ...result,
+  };
+};
+
+// ─── Resend OTP ──────────────────────────────────────────
+
+/**
+ * Resend Phone OTP Service
+ * - Enforces cooldown
+ * - Generates new OTP, replaces old
+ */
+export const resendOtpService = async (userId: string) => {
+  const user = await User.findById(userId);
+  if (!user) {
+    throw Object.assign(new Error("User not found."), { statusCode: 404 });
+  }
+
+  // Already verified?
+  if (user.isPhoneVerified) {
+    throw Object.assign(new Error("Phone is already verified."), { statusCode: 400 });
   }
 
   // Check cooldown
@@ -304,37 +273,18 @@ export const resendOtpService = async (userId: string, type: "email" | "phone" |
     }
   }
 
-  const expiresAt = new Date(Date.now() + env.OTP_EXPIRY_MINUTES * 60 * 1000);
-  const updateData: Record<string, unknown> = {
-    attempts: 0,
-    lastSentAt: new Date(),
-  };
-
-  if (type === "email" || type === "both") {
-    const emailOtp = generateOtp();
-    updateData.emailOtp = emailOtp;
-    updateData.emailOtpExpires = expiresAt;
-    await sendOtpEmail(user.email, emailOtp);
-  }
-
-  if (type === "phone" || type === "both") {
-    // Phone OTP is handled entirely by Twilio Verify
-    await sendOtpSms(user.phone);
-  }
-
-  await OTP.findOneAndUpdate(
-    { userId },
-    updateData,
-    { upsert: true, new: true }
-  );
+  // Send new OTP
+  await createAndSendPhoneOtp(userId, user.phone);
 
   return { message: "OTP resent successfully." };
 };
 
+// ─── Login ───────────────────────────────────────────────
+
 /**
  * Login Service
  * - Validates credentials
- * - Checks verification status
+ * - Checks user status is ACTIVE
  * - Returns JWT tokens
  */
 export const loginService = async (data: {
@@ -356,26 +306,29 @@ export const loginService = async (data: {
   }
 
   // Check password
+  if (!user.password) {
+    throw Object.assign(new Error("This account uses Web3 login."), { statusCode: 400 });
+  }
+
   const isMatch = await bcrypt.compare(password, user.password);
   if (!isMatch) {
     throw Object.assign(new Error("Invalid credentials."), { statusCode: 401 });
   }
 
-  // Check verification
-  if (!user.isEmailVerified || !user.isPhoneVerified) {
+  // Check user status — must be ACTIVE
+  if (user.status !== "ACTIVE") {
     return {
       verified: false,
       userId: user._id,
-      isEmailVerified: user.isEmailVerified,
       isPhoneVerified: user.isPhoneVerified,
-      message: "Please complete verification before logging in.",
+      message: "Please complete phone verification before logging in.",
     };
   }
 
   // Generate tokens
   const payload: TokenPayload = {
     userId: user._id.toString(),
-    email: user.email,
+    email: user.email || "",
   };
   const tokens = generateTokenPair(payload);
 
@@ -389,6 +342,7 @@ export const loginService = async (data: {
       email: user.email,
       phone: user.phone,
       profileImage: user.profileImage,
+      location: user.location,
       metamaskAddress: user.metamaskAddress,
       farmerId: user.farmerId,
     },
@@ -398,6 +352,7 @@ export const loginService = async (data: {
 /**
  * Web3 Login Service
  * - Logs in a returning wallet user
+ * - Checks user status is ACTIVE
  * - Issues tokens if verified
  */
 export const web3LoginService = async (metamaskAddress: string) => {
@@ -407,21 +362,20 @@ export const web3LoginService = async (metamaskAddress: string) => {
     throw Object.assign(new Error("No account found for this wallet."), { statusCode: 404 });
   }
 
-  // Check verification
-  if (!user.isEmailVerified || !user.isPhoneVerified) {
+  // Check user status — must be ACTIVE
+  if (user.status !== "ACTIVE") {
     return {
       verified: false,
       userId: user._id,
-      isEmailVerified: user.isEmailVerified,
       isPhoneVerified: user.isPhoneVerified,
-      message: "Please complete verification before logging in.",
+      message: "Please complete phone verification before logging in.",
     };
   }
 
   // Generate tokens
   const payload: TokenPayload = {
     userId: user._id.toString(),
-    email: user.email,
+    email: user.email || "",
   };
   const tokens = generateTokenPair(payload);
 
@@ -434,11 +388,15 @@ export const web3LoginService = async (metamaskAddress: string) => {
       role: user.role,
       email: user.email,
       phone: user.phone,
+      profileImage: user.profileImage,
+      location: user.location,
       metamaskAddress: user.metamaskAddress,
       farmerId: user.farmerId,
     },
   };
 };
+
+// ─── Refresh Token ───────────────────────────────────────
 
 /**
  * Refresh Token Service
@@ -455,7 +413,7 @@ export const refreshTokenService = async (refreshToken: string) => {
 
   const payload: TokenPayload = {
     userId: user._id.toString(),
-    email: user.email,
+    email: user.email || "",
   };
 
   return generateTokenPair(payload);

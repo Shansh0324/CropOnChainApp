@@ -46,8 +46,8 @@ export default function Index() {
           router.replace("/home");
         } else if (response.ok && !data.verified) {
           // User exists but not verified → onboarding to complete verification
-          console.log("Index: User exists but unverified → /onboarding");
-          router.replace("/onboarding");
+          console.log("Index: User exists but unverified → /language");
+          router.replace("/language");
         } else {
           // 404 or any other error → user doesn't exist, show welcome page
           console.log("Index: No account found → /get-started");

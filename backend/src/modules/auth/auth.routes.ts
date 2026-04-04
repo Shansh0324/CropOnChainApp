@@ -3,7 +3,7 @@ import {
   login,
   refreshToken,
   resendOtp,
-  signup,
+  startRegistration,
   web3Signup,
   web3Login,
   verifyOtp,
@@ -13,38 +13,38 @@ import { authLimiter, otpLimiter } from "../../middlewares/rateLimiter.middlewar
 const router = Router();
 
 /**
- * POST /api/auth/signup
- * Create a new account (unverified). Sends OTP to email + phone.
+ * POST /api/auth/start-registration
+ * Create a new PENDING account. Sends phone OTP.
  */
-router.post("/signup", authLimiter, signup);
+router.post("/start-registration", authLimiter, startRegistration);
 
 /**
  * POST /api/auth/web3-signup
- * Register a Web3 user given their metamaskAddress, role, name, email, phone.
+ * Register a Web3 user (PENDING). Sends phone OTP.
  */
 router.post("/web3-signup", authLimiter, web3Signup);
 
 /**
  * POST /api/auth/verify-otp
- * Verify email and/or phone OTP. Issues JWT tokens after full verification.
+ * Verify phone OTP. Activates user and returns JWT tokens.
  */
 router.post("/verify-otp", otpLimiter, verifyOtp);
 
 /**
  * POST /api/auth/resend-otp
- * Resend OTP (enforces 60-second cooldown).
+ * Resend phone OTP. Enforces 60-second cooldown.
  */
 router.post("/resend-otp", otpLimiter, resendOtp);
 
 /**
  * POST /api/auth/login
- * Login with email/username + password. Returns JWT tokens.
+ * Login with email/username + password. Only ACTIVE users can login.
  */
 router.post("/login", authLimiter, login);
 
 /**
  * POST /api/auth/web3-login
- * Login with a MetaMask wallet. Returns JWT tokens if verified.
+ * Login with a MetaMask wallet. Only ACTIVE users can login.
  */
 router.post("/web3-login", authLimiter, web3Login);
 
