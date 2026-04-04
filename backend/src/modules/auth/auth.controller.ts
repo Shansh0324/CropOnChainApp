@@ -3,23 +3,23 @@ import {
   loginService,
   refreshTokenService,
   resendOtpService,
-  signupService,
+  startRegistrationService,
   web3SignupService,
   web3LoginService,
-  verifyOtpService,
+  verifyPhoneOtpService,
 } from "./auth.service";
 import { z } from "zod";
 
 // ─── Validation Schemas ───────────────────────────────────
 
-const signupSchema = z.object({
+const startRegistrationSchema = z.object({
   name: z.string().min(2).max(100),
   username: z
     .string()
     .min(3)
     .max(30)
     .regex(/^[a-zA-Z0-9_]+$/, "Username can only contain letters, numbers, and underscores"),
-  email: z.string().email("Invalid email address"),
+  email: z.string().email("Invalid email address").optional(),
   phone: z
     .string()
     .min(10)
@@ -33,6 +33,12 @@ const signupSchema = z.object({
     .regex(/[0-9]/, "Password must contain at least one number"),
 });
 
+const locationSchema = z.object({
+  address: z.string().max(500).optional(),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+});
+
 const web3SignupSchema = z.object({
   metamaskAddress: z
     .string()
@@ -40,18 +46,18 @@ const web3SignupSchema = z.object({
     .max(42, "Invalid MetaMask Address"),
   role: z.enum(["farmer", "buyer"], { required_error: "Role is required" }),
   name: z.string().min(2, "Name must be at least 2 characters").max(100),
-  email: z.string().email("Invalid email address"),
   phone: z
     .string()
     .min(10)
     .max(15)
     .regex(/^\+?[1-9]\d{1,14}$/, "Invalid phone number format (use E.164 format like +91...)"),
+  pinCode: z.string().max(10).optional(),
+  location: locationSchema.optional(),
 });
 
-const verifyOtpSchema = z.object({
+const verifyPhoneOtpSchema = z.object({
   userId: z.string().min(1, "User ID is required"),
-  emailOtp: z.string().length(6).optional(),
-  phoneOtp: z.string().length(6).optional(),
+  otp: z.string().length(6, "OTP must be 6 digits"),
 });
 
 const loginSchema = z.object({
@@ -68,40 +74,59 @@ const web3LoginSchema = z.object({
 
 const resendOtpSchema = z.object({
   userId: z.string().min(1, "User ID is required"),
-  type: z.enum(["email", "phone", "both"]),
 });
 
 const refreshSchema = z.object({
   refreshToken: z.string().min(1, "Refresh token is required"),
 });
 
+// ─── Helper: Handle Zod + App errors ─────────────────────
+
+const handleControllerError = (
+  error: any,
+  res: Response,
+  next: NextFunction
+): void => {
+  if (error instanceof z.ZodError) {
+    res.status(400).json({
+      success: false,
+      message: "Validation failed",
+      errors: error.errors.map((e) => ({
+        field: e.path.join("."),
+        message: e.message,
+      })),
+    });
+    return;
+  }
+  if (error.statusCode) {
+    res.status(error.statusCode).json({ success: false, message: error.message });
+    return;
+  }
+  next(error);
+};
+
 // ─── Controllers ──────────────────────────────────────────
 
-export const signup = async (
+/**
+ * POST /api/auth/start-registration
+ */
+export const startRegistration = async (
   req: Request,
   res: Response,
   next: NextFunction
 ): Promise<void> => {
   try {
-    const data = signupSchema.parse(req.body);
-    const result = await signupService(data);
+    const data = startRegistrationSchema.parse(req.body);
+    const result = await startRegistrationService(data);
     res.status(201).json({ success: true, ...result });
   } catch (error: any) {
-    if (error instanceof z.ZodError) {
-      res.status(400).json({
-        success: false,
-        message: "Validation failed",
-        errors: error.errors.map((e) => ({
-          field: e.path.join("."),
-          message: e.message,
-        })),
-      });
-      return;
-    }
-    next(error.statusCode ? error : error);
+    handleControllerError(error, res, next);
   }
 };
 
+/**
+ * POST /api/auth/web3-signup
+ */
 export const web3Signup = async (
   req: Request,
   res: Response,
@@ -112,59 +137,47 @@ export const web3Signup = async (
     const result = await web3SignupService(data);
     res.status(201).json({ success: true, ...result });
   } catch (error: any) {
-    if (error instanceof z.ZodError) {
-      res.status(400).json({
-        success: false,
-        message: "Validation failed",
-        errors: error.errors.map((e) => ({
-          field: e.path.join("."),
-          message: e.message,
-        })),
-      });
-      return;
-    }
-    next(error.statusCode ? error : error);
+    handleControllerError(error, res, next);
   }
 };
 
+/**
+ * POST /api/auth/verify-otp
+ */
 export const verifyOtp = async (
   req: Request,
   res: Response,
   next: NextFunction
 ): Promise<void> => {
   try {
-    const data = verifyOtpSchema.parse(req.body);
-
-    if (!data.emailOtp && !data.phoneOtp) {
-      res.status(400).json({
-        success: false,
-        message: "At least one OTP (email or phone) is required.",
-      });
-      return;
-    }
-
-    const result = await verifyOtpService(data);
+    const data = verifyPhoneOtpSchema.parse(req.body);
+    const result = await verifyPhoneOtpService(data);
     res.status(200).json({ success: true, ...result });
   } catch (error: any) {
-    if (error instanceof z.ZodError) {
-      res.status(400).json({
-        success: false,
-        message: "Validation failed",
-        errors: error.errors.map((e) => ({
-          field: e.path.join("."),
-          message: e.message,
-        })),
-      });
-      return;
-    }
-    if (error.statusCode) {
-      res.status(error.statusCode).json({ success: false, message: error.message });
-      return;
-    }
-    next(error);
+    handleControllerError(error, res, next);
   }
 };
 
+/**
+ * POST /api/auth/resend-otp
+ */
+export const resendOtp = async (
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> => {
+  try {
+    const data = resendOtpSchema.parse(req.body);
+    const result = await resendOtpService(data.userId);
+    res.status(200).json({ success: true, ...result });
+  } catch (error: any) {
+    handleControllerError(error, res, next);
+  }
+};
+
+/**
+ * POST /api/auth/login
+ */
 export const login = async (
   req: Request,
   res: Response,
@@ -175,25 +188,13 @@ export const login = async (
     const result = await loginService(data);
     res.status(200).json({ success: true, ...result });
   } catch (error: any) {
-    if (error instanceof z.ZodError) {
-      res.status(400).json({
-        success: false,
-        message: "Validation failed",
-        errors: error.errors.map((e) => ({
-          field: e.path.join("."),
-          message: e.message,
-        })),
-      });
-      return;
-    }
-    if (error.statusCode) {
-      res.status(error.statusCode).json({ success: false, message: error.message });
-      return;
-    }
-    next(error);
+    handleControllerError(error, res, next);
   }
 };
 
+/**
+ * POST /api/auth/web3-login
+ */
 export const web3Login = async (
   req: Request,
   res: Response,
@@ -204,54 +205,13 @@ export const web3Login = async (
     const result = await web3LoginService(data.metamaskAddress);
     res.status(200).json({ success: true, ...result });
   } catch (error: any) {
-    if (error instanceof z.ZodError) {
-      res.status(400).json({
-        success: false,
-        message: "Validation failed",
-        errors: error.errors.map((e) => ({
-          field: e.path.join("."),
-          message: e.message,
-        })),
-      });
-      return;
-    }
-    if (error.statusCode) {
-      res.status(error.statusCode).json({ success: false, message: error.message });
-      return;
-    }
-    next(error);
+    handleControllerError(error, res, next);
   }
 };
 
-export const resendOtp = async (
-  req: Request,
-  res: Response,
-  next: NextFunction
-): Promise<void> => {
-  try {
-    const data = resendOtpSchema.parse(req.body);
-    const result = await resendOtpService(data.userId, data.type);
-    res.status(200).json({ success: true, ...result });
-  } catch (error: any) {
-    if (error instanceof z.ZodError) {
-      res.status(400).json({
-        success: false,
-        message: "Validation failed",
-        errors: error.errors.map((e) => ({
-          field: e.path.join("."),
-          message: e.message,
-        })),
-      });
-      return;
-    }
-    if (error.statusCode) {
-      res.status(error.statusCode).json({ success: false, message: error.message });
-      return;
-    }
-    next(error);
-  }
-};
-
+/**
+ * POST /api/auth/refresh
+ */
 export const refreshToken = async (
   req: Request,
   res: Response,
@@ -262,21 +222,6 @@ export const refreshToken = async (
     const tokens = await refreshTokenService(data.refreshToken);
     res.status(200).json({ success: true, ...tokens });
   } catch (error: any) {
-    if (error instanceof z.ZodError) {
-      res.status(400).json({
-        success: false,
-        message: "Validation failed",
-        errors: error.errors.map((e) => ({
-          field: e.path.join("."),
-          message: e.message,
-        })),
-      });
-      return;
-    }
-    if (error.statusCode) {
-      res.status(error.statusCode).json({ success: false, message: error.message });
-      return;
-    }
-    next(error);
+    handleControllerError(error, res, next);
   }
 };

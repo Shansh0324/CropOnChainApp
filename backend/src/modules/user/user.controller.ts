@@ -4,6 +4,12 @@ import { getProfileService, updateProfileService } from "./user.service";
 
 // ─── Validation ───────────────────────────────────────────
 
+const locationSchema = z.object({
+  address: z.string().max(500).optional(),
+  latitude: z.number().min(-90).max(90),
+  longitude: z.number().min(-180).max(180),
+});
+
 const updateProfileSchema = z.object({
   name: z.string().min(2).max(100).optional(),
   username: z
@@ -12,6 +18,8 @@ const updateProfileSchema = z.object({
     .max(30)
     .regex(/^[a-zA-Z0-9_]+$/, "Username can only contain letters, numbers, and underscores")
     .optional(),
+  pinCode: z.string().max(10).optional(),
+  location: locationSchema.optional(),
 });
 
 // ─── Controllers ──────────────────────────────────────────

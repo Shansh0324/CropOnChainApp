@@ -29,8 +29,8 @@ const startServer = async (): Promise<void> => {
 
     // Start Express server
     app.listen(env.PORT, () => {
-      logger.info(`🚀 Server running on port ${env.PORT} (${env.NODE_ENV})`);
-      logger.info(`📡 Health check: http://localhost:${env.PORT}/api/health`);
+      logger.info(`Server running on port ${env.PORT} (${env.NODE_ENV})`);
+      logger.info(`Health check: http://localhost:${env.PORT}/api/health`);
     });
   } catch (error) {
     logger.error("Failed to start server:", error);

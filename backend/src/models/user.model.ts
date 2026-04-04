@@ -1,14 +1,24 @@
 import mongoose, { Document, Schema } from "mongoose";
 
+export type UserStatus = "PENDING" | "ACTIVE";
+
+export interface ILocation {
+  address?: string;
+  latitude?: number;
+  longitude?: number;
+}
+
 export interface IUser extends Document {
   name: string;
-  username: string;
-  email: string;
+  username?: string;
+  email?: string;
   phone: string;
-  password: string;
-  isEmailVerified: boolean;
+  password?: string;
+  status: UserStatus;
   isPhoneVerified: boolean;
   profileImage?: string;
+  pinCode?: string;
+  location?: ILocation;
   metamaskAddress?: string;
   farmerId?: string;
   role?: "farmer" | "buyer";
@@ -45,8 +55,8 @@ const userSchema = new Schema<IUser>(
 
     email: {
       type: String,
-      required: [true, "Email is required"],
       unique: true,
+      sparse: true,
       index: true,
       trim: true,
       lowercase: true,
@@ -71,9 +81,10 @@ const userSchema = new Schema<IUser>(
       minlength: [8, "Password must be at least 8 characters"],
     },
 
-    isEmailVerified: {
-      type: Boolean,
-      default: false,
+    status: {
+      type: String,
+      enum: ["PENDING", "ACTIVE"],
+      default: "PENDING",
     },
 
     isPhoneVerified: {
@@ -84,6 +95,17 @@ const userSchema = new Schema<IUser>(
     profileImage: {
       type: String,
       default: undefined,
+    },
+
+    pinCode: {
+      type: String,
+      trim: true,
+    },
+
+    location: {
+      address: { type: String },
+      latitude: { type: Number },
+      longitude: { type: Number },
     },
 
     metamaskAddress: {
@@ -109,5 +131,8 @@ const userSchema = new Schema<IUser>(
     timestamps: true,
   }
 );
+
+// Index for future geo queries (nearby farmers, map, etc.)
+userSchema.index({ "location.latitude": 1, "location.longitude": 1 });
 
 export default mongoose.model<IUser>("User", userSchema);

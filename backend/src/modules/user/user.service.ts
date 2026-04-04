@@ -1,4 +1,5 @@
 import User from "../../models/user.model";
+import { ILocation } from "../../models/user.model";
 import { uploadToCloudinary, deleteFromCloudinary } from "../../utils/cloudinaryUpload";
 import { logger } from "../../utils/logger";
 
@@ -19,7 +20,8 @@ export const getProfileService = async (userId: string) => {
     email: user.email,
     phone: user.phone,
     profileImage: user.profileImage,
-    isEmailVerified: user.isEmailVerified,
+    pinCode: user.pinCode,
+    location: user.location,
     isPhoneVerified: user.isPhoneVerified,
     metamaskAddress: user.metamaskAddress,
     farmerId: user.farmerId,
@@ -30,7 +32,7 @@ export const getProfileService = async (userId: string) => {
 /**
  * Update user profile
  * - Name, username changes are direct
- * - Email and phone changes would require re-verification (handled separately)
+ * - Location updates are direct
  * - Profile image uploads go through Cloudinary
  */
 export const updateProfileService = async (
@@ -38,6 +40,8 @@ export const updateProfileService = async (
   data: {
     name?: string;
     username?: string;
+    pinCode?: string;
+    location?: ILocation;
   },
   imageBuffer?: Buffer
 ) => {
@@ -60,6 +64,19 @@ export const updateProfileService = async (
 
   if (data.name) {
     user.name = data.name;
+  }
+
+  if (data.pinCode !== undefined) {
+    user.pinCode = data.pinCode;
+  }
+
+  // Handle location update
+  if (data.location) {
+    user.location = {
+      address: data.location.address,
+      latitude: data.location.latitude,
+      longitude: data.location.longitude,
+    };
   }
 
   // Handle profile image upload
@@ -91,7 +108,8 @@ export const updateProfileService = async (
     email: user.email,
     phone: user.phone,
     profileImage: user.profileImage,
-    isEmailVerified: user.isEmailVerified,
+    pinCode: user.pinCode,
+    location: user.location,
     isPhoneVerified: user.isPhoneVerified,
     metamaskAddress: user.metamaskAddress,
     farmerId: user.farmerId,

@@ -12,6 +12,8 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.croponchainapp",
       "infoPlist": {
+        "NSPhotoLibraryUsageDescription": "Allow AgroPulse to access your photo library to set your profile picture.",
+        "NSLocationWhenInUseUsageDescription": "Allow AgroPulse to use your location to auto-detect your area.",
         "CFBundleURLTypes": [
           {
             "CFBundleURLSchemes": [
@@ -61,6 +63,19 @@
           "dark": {
             "backgroundColor": "#c1f3a6"
           }
+        }
+      ],
+      [
+        "expo-image-picker",
+        {
+          "photosPermission": "Allow AgroPulse to access your photo library to set your profile picture."
+        }
+      ],
+      [
+        "expo-location",
+        {
+          "locationAlwaysAndWhenInUsePermission": "Allow AgroPulse to use your location to auto-detect your area.",
+          "locationWhenInUsePermission": "Allow AgroPulse to use your location to auto-detect your area."
         }
       ]
     ],
