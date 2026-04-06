@@ -2,6 +2,7 @@ import { useFonts } from "expo-font";
 import { useRouter } from "expo-router";
 import React, { useEffect, useState } from "react";
 import { Image, ImageBackground, StyleSheet, Text, View } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { BlackButton } from "../src/components/ui/BlackButton";
 import { ConnectWalletModal } from "../src/components/wallet/ConnectWalletModal";
 import { useWallet } from "../src/hooks/useWallet";
@@ -45,6 +46,14 @@ export default function GetStarted() {
 
         if (active) {
           if (response.ok && data.verified) {
+            // Persist tokens so authenticated API calls work
+            if (data.accessToken && data.refreshToken) {
+              await AsyncStorage.multiSet([
+                ["accessToken", data.accessToken],
+                ["refreshToken", data.refreshToken],
+                ["user", JSON.stringify(data.user)],
+              ]);
+            }
             console.log("GetStarted: User verified → /home");
             router.replace("/home");
           } else {
