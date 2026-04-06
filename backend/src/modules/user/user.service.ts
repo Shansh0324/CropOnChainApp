@@ -22,6 +22,7 @@ export const getProfileService = async (userId: string) => {
     profileImage: user.profileImage,
     pinCode: user.pinCode,
     location: user.location,
+    role: user.role,
     isPhoneVerified: user.isPhoneVerified,
     metamaskAddress: user.metamaskAddress,
     farmerId: user.farmerId,

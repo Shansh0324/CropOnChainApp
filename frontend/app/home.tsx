@@ -20,12 +20,6 @@ export default function HomeScreen() {
   // Must call all hooks before any conditional returns
   const insets = useSafeAreaInsets();
 
-  useEffect(() => {
-    if (!isConnected) {
-      router.replace("/get-started");
-    }
-  }, [isConnected, router]);
-
   const handleDisconnect = async () => {
     await disconnect();
   };
@@ -89,7 +83,7 @@ export default function HomeScreen() {
         <TouchableOpacity style={styles.navItem} activeOpacity={0.7}>
           <Ionicons name="search" size={24} color="#000" />
         </TouchableOpacity>
-        <TouchableOpacity style={styles.navItem} activeOpacity={0.7}>
+        <TouchableOpacity style={styles.navItem} activeOpacity={0.7} onPress={() => router.push("/user-profile")}>
           <Ionicons name="person" size={24} color="#000" />
         </TouchableOpacity>
       </View>
