@@ -14,6 +14,8 @@ export default function RootLayout() {
         <Stack
           screenOptions={{
             headerShown: false,
+            animation: "slide_from_right", // Swipe from right transition
+            animationTypeForReplace: "push", // Force slide animation even for router.replace
             contentStyle: {
               backgroundColor: "transparent",
             },

@@ -43,28 +43,71 @@ type WalletContextValue = {
 const WalletContext = createContext<WalletContextValue | undefined>(undefined);
 
 let signClient: SignClient | null = null;
+let clientInitPromise: Promise<SignClient> | null = null;
 
 /**
  * Initialize WalletConnect SignClient
- * Singleton pattern - only creates one instance
+ * Singleton pattern - only creates one instance.
+ *
+ * After initialization, we proactively clean up any stale sessions
+ * to prevent "No matching key" errors from the relay server.
  */
 const initClient = async () => {
   if (signClient) return signClient;
 
-  // Validate PROJECT_ID is set (not empty or undefined)
-  if (!WALLETCONNECT_PROJECT_ID || WALLETCONNECT_PROJECT_ID.trim() === "") {
-    throw new Error(
-      "WalletConnect project ID is not set. Please update WALLETCONNECT_PROJECT_ID in src/config/walletconnect.ts",
-    );
+  // Prevent concurrent init calls from creating multiple instances
+  if (clientInitPromise) return clientInitPromise;
+
+  clientInitPromise = (async () => {
+    // Validate PROJECT_ID is set (not empty or undefined)
+    if (!WALLETCONNECT_PROJECT_ID || WALLETCONNECT_PROJECT_ID.trim() === "") {
+      throw new Error(
+        "WalletConnect project ID is not set. Please update WALLETCONNECT_PROJECT_ID in src/config/walletconnect.ts",
+      );
+    }
+
+    const client = await SignClient.init({
+      projectId: WALLETCONNECT_PROJECT_ID,
+      metadata: WALLETCONNECT_METADATA,
+    });
+
+    // --- Clean up stale sessions ---
+    // The relay may still hold messages for sessions that expired on the
+    // wallet side but were never explicitly disconnected from this client.
+    // Proactively clearing them avoids "No matching key" errors.
+    try {
+      const allSessions = client.session.getAll();
+      for (const session of allSessions) {
+        // If the session's expiry is in the past, remove it
+        if (session.expiry && session.expiry * 1000 < Date.now()) {
+          try {
+            await client.disconnect({
+              topic: session.topic,
+              reason: { code: 6000, message: "Session expired" },
+            });
+          } catch {
+            // Session may already be gone on the relay side — just remove locally
+          }
+        }
+      }
+    } catch (cleanupError) {
+      console.warn("WalletConnect: session cleanup warning:", cleanupError);
+    }
+
+    signClient = client;
+    return client;
+  })();
+
+  try {
+    return await clientInitPromise;
+  } catch (error) {
+    // Reset so next call retries initialization
+    clientInitPromise = null;
+    throw error;
   }
-
-  signClient = await SignClient.init({
-    projectId: WALLETCONNECT_PROJECT_ID,
-    metadata: WALLETCONNECT_METADATA,
-  });
-
-  return signClient;
 };
+
+export const getSignClient = async () => await initClient();
 
 type WalletProviderProps = {
   children: React.ReactNode;
@@ -81,8 +124,34 @@ export const WalletProvider: React.FC<WalletProviderProps> = ({
    * Restore wallet session on app launch
    * Validates WalletConnect session BEFORE setting address to avoid
    * race conditions where isConnected becomes true with a stale address.
+   *
+   * Also attaches a listener for remote session deletions, and suppresses
+   * the harmless "No matching key" errors from the WalletConnect relay.
    */
   useEffect(() => {
+    /**
+     * Suppress the unhandled "No matching key" promise rejections
+     * that come from the WalletConnect relay when it delivers messages
+     * for sessions that have already been cleaned up locally.
+     * These are harmless — the relay is just catching up.
+     */
+    const onUnhandledRejection = (event: PromiseRejectionEvent) => {
+      const msg = String(event?.reason?.message ?? event?.reason ?? "");
+      if (msg.includes("No matching key") || msg.includes("session topic")) {
+        event.preventDefault?.();          // prevent red-box on RN
+        (event as any).handled = true;     // Hermes flag
+        console.warn("WalletConnect: suppressed stale session relay error");
+        return;
+      }
+    };
+
+    // React Native / Hermes uses the global `onunhandledrejection` handler
+    const prev = globalThis.onunhandledrejection;
+    globalThis.onunhandledrejection = (event: PromiseRejectionEvent) => {
+      onUnhandledRejection(event);
+      if (typeof prev === "function") (prev as Function).call(globalThis, event);
+    };
+
     const bootstrap = async () => {
       try {
         const session = await getWalletSession();
@@ -109,6 +178,15 @@ export const WalletProvider: React.FC<WalletProviderProps> = ({
               console.log("WalletConnect session expired, clearing stored data");
               await clearWalletSession();
             }
+
+            // Listen for remote session deletions (e.g. MetaMask disconnects)
+            client.on("session_delete", async ({ topic }) => {
+              if (topic === session.topic) {
+                console.log("WalletConnect: remote session_delete received");
+                setAddress(null);
+                await clearWalletSession();
+              }
+            });
           } catch (error) {
             console.warn("Failed to restore WalletConnect session:", error);
             await clearWalletSession();
@@ -125,6 +203,11 @@ export const WalletProvider: React.FC<WalletProviderProps> = ({
     };
 
     void bootstrap();
+
+    return () => {
+      // Restore previous handler on unmount
+      globalThis.onunhandledrejection = prev;
+    };
   }, []);
 
   /**

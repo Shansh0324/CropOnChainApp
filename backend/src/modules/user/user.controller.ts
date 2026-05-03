@@ -18,6 +18,7 @@ const updateProfileSchema = z.object({
     .max(30)
     .regex(/^[a-zA-Z0-9_]+$/, "Username can only contain letters, numbers, and underscores")
     .optional(),
+  phone: z.string().min(10).max(15).optional(),
   pinCode: z.string().max(10).optional(),
   location: locationSchema.optional(),
 });
