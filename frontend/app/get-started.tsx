@@ -106,7 +106,11 @@ export default function GetStarted() {
     >
       {/* Title and Description */}
       <View style={styles.textContainer}>
-        <Text style={styles.title}>Agropulse</Text>
+        <Image
+          source={require("../assets/images/annaData.png")}
+          style={styles.titleImage}
+          resizeMode="contain"
+        />
         <Text style={styles.description}>
           Modern and trusted way to sell crops at valued price
         </Text>
@@ -151,14 +155,10 @@ const styles = StyleSheet.create({
     width: 280,
     height: 280,
   },
-  title: {
-    fontSize: 48,
-    // fontWeight: "700",
-    color: "#000000",
-    letterSpacing: 0.5,
-    fontFamily: "MonaSans-Medium",
+  titleImage: {
+    width: 220,
+    height: 60,
     marginBottom: 12,
-    textAlign: "center",
   },
   description: {
     fontSize: 16.5,

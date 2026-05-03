@@ -1,14 +1,40 @@
-import { Ionicons } from "@expo/vector-icons";
 import { useFonts } from "expo-font";
-import { useRouter } from "expo-router";
-import React, { useEffect } from "react";
-import { Image, StyleSheet, Text, TouchableOpacity, View } from "react-native";
+import React, { useState, useCallback, useEffect } from "react";
+import { ScrollView, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useWallet } from "../src/hooks/useWallet";
+import { apiFetch } from "../src/utils/apiClient";
+
+// New UI Components
+import { NewHomeHeader } from "../src/components/home/new_ui/NewHomeHeader";
+import { DayDisplayer } from "../src/components/home/new_ui/DayDisplayer";
+import { CropPriceCard } from "../src/components/home/new_ui/CropPriceCard";
+import { PriceCards, MarketInfoCard } from "../src/components/home/new_ui/PriceCards";
+
+// ─── Types ───────────────────────────────────────────────
+
+export interface CropPriceData {
+  crop: string;
+  state: string;
+  district: string;
+  dataLevel: "district" | "state" | "national";
+  message: string;
+  avgPrice: number;
+  minPrice: number;
+  maxPrice: number;
+  markets: { market: string; price: number }[];
+  timestamp: number;
+}
 
 export default function HomeScreen() {
-  const router = useRouter();
-  const { isConnected, disconnect } = useWallet();
+  const { isConnected } = useWallet();
+  const insets = useSafeAreaInsets();
+
+  // Crop price state — shared between CropPriceCard and PriceCards
+  const [priceData, setPriceData] = useState<CropPriceData | null>(null);
+  const [priceLoading, setPriceLoading] = useState(true);
+  const [priceError, setPriceError] = useState<string | null>(null);
+  const [selectedCrop, setSelectedCrop] = useState("Wheat");
 
   // Load custom fonts
   const [fontsLoaded] = useFonts({
@@ -17,11 +43,34 @@ export default function HomeScreen() {
     "MonaSans-Medium": require("../assets/fonts/MonaSans-Medium.ttf"),
   });
 
-  // Must call all hooks before any conditional returns
-  const insets = useSafeAreaInsets();
+  const fetchPrices = useCallback(async (crop: string) => {
+    setPriceLoading(true);
+    setPriceError(null);
+    try {
+      const response = await apiFetch(`/crop-prices?crop=${encodeURIComponent(crop)}`);
+      const json = await response.json();
+      if (response.ok && json.success) {
+        setPriceData(json.data);
+      } else {
+        setPriceError(json.message || "Failed to fetch prices");
+        setPriceData(null);
+      }
+    } catch (err: any) {
+      setPriceError("Network error. Please try again.");
+      setPriceData(null);
+    } finally {
+      setPriceLoading(false);
+    }
+  }, []);
 
-  const handleDisconnect = async () => {
-    await disconnect();
+  useEffect(() => {
+    if (isConnected && fontsLoaded) {
+      fetchPrices(selectedCrop);
+    }
+  }, [selectedCrop, isConnected, fontsLoaded]);
+
+  const handleCropChange = (crop: string) => {
+    setSelectedCrop(crop);
   };
 
   if (!isConnected || !fontsLoaded) {
@@ -30,63 +79,43 @@ export default function HomeScreen() {
 
   return (
     <View style={[styles.container, { paddingTop: insets.top, paddingBottom: insets.bottom }]}>
-      {/* Header */}
-      <View style={styles.header}>
-        <Text style={styles.headerTitle}>Agropulse</Text>
-        <TouchableOpacity onPress={handleDisconnect}>
-          <Image
-            source={require("../assets/images/hamburger.png")}
-            style={styles.hamburger}
-            resizeMode="contain"
-            className="rotate-180"
-          />
-        </TouchableOpacity>
-      </View>
-      <View style={styles.separator} />
+      <NewHomeHeader />
+      
+      <View style={styles.headerSeparator} />
+      
+      <ScrollView 
+        style={styles.scrollContainer}
+        contentContainerStyle={styles.scrollContentContainer}
+        showsVerticalScrollIndicator={false}
+      >
+        <DayDisplayer />
+        
+        <CropPriceCard
+          priceData={priceData}
+          loading={priceLoading}
+          error={priceError}
+          selectedCrop={selectedCrop}
+          onCropChange={handleCropChange}
+          onRetry={() => fetchPrices(selectedCrop)}
+        />
+        
+        <PriceCards
+          minPrice={priceData?.minPrice || 0}
+          maxPrice={priceData?.maxPrice || 0}
+          dataLevel={priceData?.dataLevel || "national"}
+          loading={priceLoading}
+        />
 
-      {/* Card Grid */}
-      <View style={styles.content}>
-        {/* Top Row - Two Cards */}
-        <View style={styles.topRow}>
-          {/* Register Crops Card */}
-          <TouchableOpacity style={styles.cardSmall} activeOpacity={0.8}>
-            <View style={styles.cardContent}>
-              <Text style={styles.cardSubtitle}>Make the world know{'\n'}about your potential</Text>
-              <Text style={styles.cardTitle}>Register{'\n'}Crops</Text>
-            </View>
-            <View style={styles.iconButton}>
-              <Ionicons name="arrow-forward" size={20} color="#000" />
-            </View>
-          </TouchableOpacity>
-
-          {/* Empty Card */}
-          <TouchableOpacity style={styles.cardSmall} activeOpacity={0.8}>
-            <View style={styles.iconButton}>
-              <Ionicons name="arrow-forward" size={20} color="#000" />
-            </View>
-          </TouchableOpacity>
-        </View>
-
-        {/* Bottom Card - Large */}
-        <TouchableOpacity style={styles.cardLarge} activeOpacity={0.8}>
-          <View style={styles.iconButton}>
-            <Ionicons name="arrow-forward" size={20} color="#000" />
-          </View>
-        </TouchableOpacity>
-      </View>
-
-      {/* Bottom Navigation */}
-      <View style={styles.bottomNav}>
-        <TouchableOpacity style={styles.navItem} activeOpacity={0.7}>
-          <Ionicons name="home" size={24} color="#000" />
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.navItem} activeOpacity={0.7}>
-          <Ionicons name="search" size={24} color="#000" />
-        </TouchableOpacity>
-        <TouchableOpacity style={styles.navItem} activeOpacity={0.7} onPress={() => router.push("/user-profile")}>
-          <Ionicons name="person" size={24} color="#000" />
-        </TouchableOpacity>
-      </View>
+        <MarketInfoCard
+          markets={priceData?.markets || []}
+          district={priceData?.district || ""}
+          state={priceData?.state || ""}
+          dataLevel={priceData?.dataLevel || "national"}
+          loading={priceLoading}
+        />
+        
+        <View style={styles.spacer} />
+      </ScrollView>
     </View>
   );
 }
@@ -94,25 +123,7 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: "#c1f3a6",
-  },
-  header: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-    width: "87%",
-    alignSelf: "center",
-    height: 60,
-  },
-  headerTitle: {
-    fontSize: 25,
-    fontWeight: "600",
-    color: "#000",
-    fontFamily: "MonaSans-Medium",
-  },
-  hamburger: {
-    width: 28,
-    height: 28,
+    backgroundColor: "#111111",
   },
   separator: {
     height: 1.5,
@@ -121,72 +132,22 @@ const styles = StyleSheet.create({
     alignSelf: "center",
     marginBottom: 8,
   },
-  content: {
+  scrollContainer: {
     flex: 1,
-    paddingHorizontal: 16,
-    paddingTop: 20,
-    gap: 15,
   },
-  topRow: {
-    flexDirection: "row",
-    gap: 15,
-    height: 140,
+  scrollContentContainer: {
+    flexGrow: 1,
+    paddingBottom: 100,
   },
-  cardSmall: {
-    flex: 1,
-    backgroundColor: "#2d2d2d",
-    borderRadius: 20,
-    padding: 18,
-    justifyContent: "space-between",
+  spacer: {
+    height: 12,
   },
-  cardLarge: {
-    backgroundColor: "#2d2d2d",
-    borderRadius: 20,
-    padding: 18,
-    height: 120,
-    justifyContent: "flex-end",
-    alignItems: "flex-end",
-  },
-  cardContent: {
-    flex: 1,
-    justifyContent: "flex-start",
-  },
-  cardSubtitle: {
-    fontSize: 11,
-    color: "#fff",
-    fontFamily: "MonaSans-Medium",
-    lineHeight: 14,
-    marginBottom: 8,
-  },
-  cardTitle: {
-    fontSize: 20,
-    color: "#fff",
-    fontFamily: "MonaSans-SemiBold",
-    lineHeight: 24,
-  },
-  iconButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
-    backgroundColor: "#fff",
-    justifyContent: "center",
-    alignItems: "center",
-    alignSelf: "flex-end",
-  },
-  bottomNav: {
-    flexDirection: "row",
-    backgroundColor: "#E8F5DC",
-    paddingVertical: 16,
-    paddingHorizontal: 40,
-    marginHorizontal: 20,
-    marginBottom: 20,
-    borderRadius: 30,
-    justifyContent: "space-around",
-    alignItems: "center",
-  },
-  navItem: {
-    padding: 8,
+  headerSeparator: {
+    position: "absolute",
+    top: "17%",
+    height: 1.2,
+    backgroundColor: "#333",
+    width: "89%",
+    alignSelf: "center",
   },
 });
-
-

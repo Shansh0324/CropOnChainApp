@@ -41,6 +41,7 @@ export const updateProfileService = async (
   data: {
     name?: string;
     username?: string;
+    phone?: string;
     pinCode?: string;
     location?: ILocation;
   },
@@ -65,6 +66,19 @@ export const updateProfileService = async (
 
   if (data.name) {
     user.name = data.name;
+  }
+
+  if (data.phone) {
+    // Check phone uniqueness if changed
+    if (data.phone !== user.phone) {
+      const existingUser = await User.findOne({ phone: data.phone });
+      if (existingUser) {
+        throw Object.assign(new Error("Phone number is already in use."), {
+          statusCode: 409,
+        });
+      }
+    }
+    user.phone = data.phone;
   }
 
   if (data.pinCode !== undefined) {

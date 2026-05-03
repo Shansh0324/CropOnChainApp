@@ -6,8 +6,8 @@ import { getProfileService, updateProfileService } from "./user.service";
 
 const locationSchema = z.object({
   address: z.string().max(500).optional(),
-  latitude: z.number().min(-90).max(90),
-  longitude: z.number().min(-180).max(180),
+  latitude: z.number().min(-90).max(90).optional(),
+  longitude: z.number().min(-180).max(180).optional(),
 });
 
 const updateProfileSchema = z.object({
@@ -18,6 +18,7 @@ const updateProfileSchema = z.object({
     .max(30)
     .regex(/^[a-zA-Z0-9_]+$/, "Username can only contain letters, numbers, and underscores")
     .optional(),
+  phone: z.string().min(10).max(15).optional(),
   pinCode: z.string().max(10).optional(),
   location: locationSchema.optional(),
 });
@@ -65,7 +66,18 @@ export const updateProfile = async (
       return;
     }
 
-    const data = updateProfileSchema.parse(req.body);
+    // Parse location from JSON string if it comes from FormData
+    const body = { ...req.body };
+    if (typeof body.location === "string") {
+      try {
+        body.location = JSON.parse(body.location);
+      } catch {
+        // If it can't be parsed, treat it as an address-only object
+        body.location = { address: body.location };
+      }
+    }
+
+    const data = updateProfileSchema.parse(body);
 
     // Get image buffer from multer if present
     const imageBuffer = req.file?.buffer;
