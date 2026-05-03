@@ -17,7 +17,6 @@ import AsyncStorage from "@react-native-async-storage/async-storage";
 import { apiFetch } from "../src/utils/apiClient";
 import { API_URL } from "../src/config/api";
 import { useWallet } from "../src/hooks/useWallet";
-import { BottomNav } from "../src/components/home/BottomNav";
 
 export default function UserProfile() {
   const router = useRouter();
@@ -130,8 +129,6 @@ export default function UserProfile() {
           </TouchableOpacity>
         </View>
       </ScrollView>
-
-      <BottomNav />
 
       {/* Logout Modal */}
       <Modal

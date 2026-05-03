@@ -38,4 +38,7 @@ export const env = {
   OTP_EXPIRY_MINUTES: parseInt(process.env.OTP_EXPIRY_MINUTES || "5", 10),
   OTP_MAX_ATTEMPTS: parseInt(process.env.OTP_MAX_ATTEMPTS || "5", 10),
   OTP_RESEND_COOLDOWN_SECONDS: parseInt(process.env.OTP_RESEND_COOLDOWN_SECONDS || "60", 10),
+
+  // Data.gov.in API
+  DATA_GOV_API_KEY: process.env.DATA_GOV_API_KEY || "",
 };

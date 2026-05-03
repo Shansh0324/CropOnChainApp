@@ -11,6 +11,7 @@
 
 import SignClient from "@walletconnect/sign-client";
 import * as Linking from "expo-linking";
+import { LogBox } from "react-native";
 import React, {
     createContext,
     useCallback,
@@ -25,19 +26,37 @@ import {
     WALLETCONNECT_OPTIONAL_NAMESPACES,
     WALLETCONNECT_PROJECT_ID,
 } from "../config/walletconnect";
+import { CHAIN_ID } from "../config/contract";
 import {
     clearWalletSession,
     getWalletSession,
     saveWalletSession,
 } from "../storage/walletStorage";
 
+// Suppress harmless WalletConnect relay errors
+LogBox.ignoreLogs([
+    "onRelayMessage() -> failed to process an inbound message",
+    "No matching key"
+]);
+
 type WalletContextValue = {
   address: string | null;
+  chainId: string | null;
+  networkName: string;
+  isOnVolta: boolean;
   isConnected: boolean;
   isInitializing: boolean;
   isConnecting: boolean;
   connect: () => Promise<void>;
   disconnect: () => Promise<void>;
+};
+
+const getNetworkName = (chain: string | null): string => {
+  if (!chain) return "Not Connected";
+  if (chain === CHAIN_ID || chain === "eip155:73799") return "Volta Testnet";
+  if (chain === "eip155:1") return "Ethereum Mainnet";
+  if (chain === "eip155:11155111") return "Sepolia Testnet";
+  return `Unknown (${chain})`;
 };
 
 const WalletContext = createContext<WalletContextValue | undefined>(undefined);
@@ -69,6 +88,7 @@ const initClient = async () => {
     const client = await SignClient.init({
       projectId: WALLETCONNECT_PROJECT_ID,
       metadata: WALLETCONNECT_METADATA,
+      logger: "silent",
     });
 
     // --- Clean up stale sessions ---
@@ -117,6 +137,7 @@ export const WalletProvider: React.FC<WalletProviderProps> = ({
   children,
 }) => {
   const [address, setAddress] = useState<string | null>(null);
+  const [chainId, setChainId] = useState<string | null>(null);
   const [isInitializing, setIsInitializing] = useState(true);
   const [isConnecting, setIsConnecting] = useState(false);
 
@@ -160,6 +181,30 @@ export const WalletProvider: React.FC<WalletProviderProps> = ({
           return;
         }
 
+        // ── CRITICAL: Reject sessions not on Volta ──
+        // WalletConnect v2 sessions are chain-bound. If the stored session
+        // was created on mainnet (eip155:1), ALL transactions will go to
+        // mainnet regardless of our config. Force a reconnect on Volta.
+        if (session.chainId && session.chainId !== CHAIN_ID && session.chainId !== "eip155:73799") {
+          console.warn(
+            `WalletConnect: Session on wrong network (${session.chainId}). Clearing to force Volta reconnect.`
+          );
+          // Try to disconnect the old session cleanly
+          if (session.topic) {
+            try {
+              const client = await initClient();
+              await client.disconnect({
+                topic: session.topic,
+                reason: { code: 6000, message: "Wrong network — switching to Volta" },
+              });
+            } catch {
+              // Old session may already be gone
+            }
+          }
+          await clearWalletSession();
+          return;
+        }
+
         // If we have a WalletConnect topic, validate it's still active
         if (session.topic) {
           try {
@@ -171,8 +216,9 @@ export const WalletProvider: React.FC<WalletProviderProps> = ({
 
             if (existingSession) {
               // Session is still active — restore address
-              console.log("WalletConnect session restored");
+              console.log("WalletConnect session restored on Volta Testnet");
               setAddress(session.address);
+              setChainId(session.chainId || null);
             } else {
               // Session expired — clear everything
               console.log("WalletConnect session expired, clearing stored data");
@@ -184,6 +230,7 @@ export const WalletProvider: React.FC<WalletProviderProps> = ({
               if (topic === session.topic) {
                 console.log("WalletConnect: remote session_delete received");
                 setAddress(null);
+                setChainId(null);
                 await clearWalletSession();
               }
             });
@@ -194,6 +241,7 @@ export const WalletProvider: React.FC<WalletProviderProps> = ({
         } else {
           // No topic stored but address exists — trust the stored address
           setAddress(session.address);
+          setChainId(session.chainId || null);
         }
       } catch (error) {
         console.error("Failed to bootstrap wallet:", error);
@@ -279,9 +327,12 @@ export const WalletProvider: React.FC<WalletProviderProps> = ({
         throw new Error("No accounts returned from wallet");
       }
 
-      // Get first account and extract address
-      const firstAccount = allAccounts[0];
-      const accountParts = firstAccount.split(":");
+      // Get account prioritizing Volta if multiple chains are returned
+      let selectedAccount = allAccounts.find((acc: string) => acc.startsWith(CHAIN_ID));
+      if (!selectedAccount) {
+        selectedAccount = allAccounts[0];
+      }
+      const accountParts = selectedAccount.split(":");
       
       if (accountParts.length < 3) {
         throw new Error("Invalid account format from wallet");
@@ -292,6 +343,7 @@ export const WalletProvider: React.FC<WalletProviderProps> = ({
 
       if (rawAddress) {
         setAddress(rawAddress);
+        setChainId(chainId);
         
         // Save full session data for reconnection
         await saveWalletSession({
@@ -308,6 +360,7 @@ export const WalletProvider: React.FC<WalletProviderProps> = ({
       
       // Clear any partial state
       setAddress(null);
+      setChainId(null);
       await clearWalletSession();
       
       throw error;
@@ -329,6 +382,7 @@ export const WalletProvider: React.FC<WalletProviderProps> = ({
 
       // Clear local state
       setAddress(null);
+      setChainId(null);
       await clearWalletSession();
 
       // Disconnect WalletConnect session if exists
@@ -351,16 +405,22 @@ export const WalletProvider: React.FC<WalletProviderProps> = ({
     }
   }, []);
 
+  const networkName = getNetworkName(chainId);
+  const isOnVolta = chainId === CHAIN_ID || chainId === "eip155:73799";
+
   const value = useMemo(
     () => ({
       address,
+      chainId,
+      networkName,
+      isOnVolta,
       isConnected: !!address,
       isInitializing,
       isConnecting,
       connect,
       disconnect,
     }),
-    [address, isInitializing, isConnecting, connect, disconnect],
+    [address, chainId, networkName, isOnVolta, isInitializing, isConnecting, connect, disconnect],
   );
 
   return (

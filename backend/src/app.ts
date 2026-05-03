@@ -10,6 +10,7 @@ import { generalLimiter } from "./middlewares/rateLimiter.middleware";
 import authRoutes from "./modules/auth/auth.routes";
 import userRoutes from "./modules/user/user.routes";
 import walletRoutes from "./modules/wallet/wallet.routes";
+import cropPricesRoutes from "./modules/crop-prices/cropPrices.routes";
 
 const app = express();
 
@@ -53,6 +54,7 @@ app.get("/api/health", (_req, res) => {
 app.use("/api/auth", authRoutes);
 app.use("/api/user", userRoutes);
 app.use("/api/wallet", walletRoutes);
+app.use("/api/crop-prices", cropPricesRoutes);
 
 // ─── 404 Handler ─────────────────────────────────────────
 

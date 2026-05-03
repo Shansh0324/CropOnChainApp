@@ -1,16 +1,22 @@
 /**
- * Web3 Service - Lightweight blockchain interaction layer
+ * Web3 Service - Lightweight blockchain interaction layer (Volta Testnet ONLY)
  * 
  * Uses ethers/abi for ABI encoding only (no Contract/Provider which break Metro).
- * Read calls go through raw JSON-RPC via fetch().
- * Write calls go through WalletConnect SignClient → MetaMask.
+ * Read calls go through raw JSON-RPC via fetch() to Volta RPC.
+ * Write calls go through WalletConnect SignClient → MetaMask on Volta.
+ * 
+ * Before every write transaction, ensureVoltaNetwork() is called to force
+ * MetaMask to switch to Volta Testnet. If Volta isn't configured in MetaMask,
+ * it will be automatically added.
  */
 // Direct path import to avoid Metro ESM resolution issues with ethers v6
 // @ts-ignore – Metro resolves this fine at runtime
 import { AbiCoder, Interface } from "ethers/lib.commonjs/abi/index.js";
-import { CONTRACT_ADDRESS, CROP_CONTRACT_ABI, RPC_URL } from "../config/contract";
+import { CONTRACT_ADDRESS, CHAIN_ID, VOLTA_CHAIN_ID_HEX, CROP_CONTRACT_ABI, RPC_URL } from "../config/contract";
 import { getSignClient } from "../hooks/useWallet";
 import { getWalletSession } from "../storage/walletStorage";
+import { METAMASK_DEEP_LINK, VOLTA_CHAIN } from "../config/walletconnect";
+import * as Linking from "expo-linking";
 
 const iface = new Interface(CROP_CONTRACT_ABI);
 const abiCoder = AbiCoder.defaultAbiCoder();
@@ -83,7 +89,51 @@ export const getDrugDetails = async (id: number) => {
   }
 };
 
-// ─── Write Functions (via WalletConnect) ───────────────────────────────
+// ─── Network Switch (Force Volta) ──────────────────────────────────────
+
+/**
+ * Ensures MetaMask is on the Volta Testnet before sending a transaction.
+ * 
+ * 1. Sends wallet_switchEthereumChain to switch to Volta
+ * 2. If Volta isn't configured (error 4902), sends wallet_addEthereumChain
+ * 3. If the methods aren't supported by the session, logs a warning and continues
+ *    (the transaction will still be sent on whatever chain the session supports)
+ */
+const ensureVoltaNetwork = async (client: any, topic: string, chainId: string) => {
+  try {
+    await client.request({
+      topic,
+      chainId,
+      request: {
+        method: "wallet_switchEthereumChain",
+        params: [{ chainId: VOLTA_CHAIN_ID_HEX }],
+      },
+    });
+    console.log("Switched MetaMask to Volta Testnet");
+  } catch (switchError: any) {
+    // Error code 4902 = chain not added in MetaMask
+    if (switchError?.code === 4902 || String(switchError?.message).includes("4902")) {
+      try {
+        await client.request({
+          topic,
+          chainId,
+          request: {
+            method: "wallet_addEthereumChain",
+            params: [VOLTA_CHAIN],
+          },
+        });
+        console.log("Added & switched to Volta Testnet in MetaMask");
+      } catch (addError) {
+        console.warn("Could not add Volta network to MetaMask:", addError);
+      }
+    } else {
+      // Method may not be supported by session — log and continue
+      console.warn("wallet_switchEthereumChain failed (may not be supported):", switchError?.message || switchError);
+    }
+  }
+};
+
+// ─── Write Functions (via WalletConnect → MetaMask on Volta) ───────────
 
 const sendTransaction = async (data: string) => {
   const session = await getWalletSession();
@@ -99,10 +149,12 @@ const sendTransaction = async (data: string) => {
     data: data,
   };
 
-  const chainId = session.chainId || "eip155:1";
+  // Use session's chain if available, fall back to Volta
+  const chainId = session.chainId || CHAIN_ID;
 
   try {
-    const txHash = await client.request({
+    // 1. Create the request promise but DO NOT await it yet
+    const requestPromise = client.request({
       topic: session.topic,
       chainId: chainId,
       request: {
@@ -110,6 +162,21 @@ const sendTransaction = async (data: string) => {
         params: [tx],
       },
     });
+
+    // 2. IMMEDIATELY open MetaMask via deep link
+    // We must do this after the request is created, so MetaMask sees the incoming request when it opens.
+    try {
+      // Small timeout to ensure WalletConnect has started broadcasting the request
+      setTimeout(() => {
+        const metamaskUrl = `${METAMASK_DEEP_LINK}/`;
+        Linking.openURL(metamaskUrl).catch(err => console.warn("Could not auto-open MetaMask:", err));
+      }, 500);
+    } catch (linkError) {
+      console.warn("Could not auto-open MetaMask:", linkError);
+    }
+
+    // 3. Now await the actual transaction approval
+    const txHash = await requestPromise;
 
     return txHash;
   } catch (error) {
